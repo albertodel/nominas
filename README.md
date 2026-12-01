@@ -7,7 +7,7 @@ nube, y sin guardar datos personales (nombre, DNI, NSS e IBAN no se extraen).
 - **Stack**: Python 3.12 · Starlette (la base de FastAPI) · Jinja2 · SQLite · Chart.js (incluido, sin CDN)
 - **Recursos**: ~60 MB de RAM, CPU despreciable
 - **Puerto**: 8087 → `nominas.pi`
-- **Datos**: volumen `nominas_data` (`/data`): `nominas.db`, `archivo/<año>/*.pdf`, `.secret_key`
+- **Datos**: volumen `nominas_data` (`/data`): `nominas.db`, `archivo/<año>/` (PDF y fotos originales), `.secret_key`
 
 ## Despliegue (GitHub → GHCR → Watchtower)
 
@@ -84,8 +84,11 @@ del stack); al ser un volumen con nombre, **Backrest lo incluye solo** en el pla
 
 1. **Subir PDF** (A3): la app extrae empresa, periodo, todas las líneas, bases, % IRPF,
    líquido y coste empresa, y te enseña un formulario editable.
-2. **Entrada manual** (nómina en papel): arranca con una plantilla de líneas típicas;
-   «Calcular desde líneas» rellena los totales.
+2. **Entrada manual** (nómina en papel): arranca con una plantilla de líneas típicas
+   (las que dejes sin importe se ignoran); «Calcular desde líneas» rellena los totales.
+   Puedes adjuntar la **foto o el PDF** de la nómina (se guarda en `/data/archivo`).
+   **Copiar al mes siguiente** (en el detalle, o el atajo de la entrada manual) crea la
+   del mes siguiente con los mismos conceptos e importes: solo cambias lo distinto.
 3. **Comprobaciones en vivo**: suma de devengos = total devengado, suma de deducciones =
    total a deducir, devengado − deducciones = líquido, base IRPF × % = retención.
    Si algo no cuadra no se guarda, salvo que marques «Guardar aunque no cuadre».

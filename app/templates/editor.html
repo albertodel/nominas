@@ -11,13 +11,20 @@
   </div>
 </div>
 
+{% if ultimas and not errores %}
+<div class="card copiar">
+  <span class="muted small">¿Igual que el mes pasado? Parte de la última:</span>
+  {% for u in ultimas %}<a class="btn sm" href="/nueva?copiar={{ u.id }}">{{ u.empresa }} · {{ MESES_CORTOS[u.mes] }} {{ u.anio }}{% if u.tipo != 'Mensual' %} ({{ u.tipo }}){% endif %}</a>{% endfor %}
+</div>
+{% endif %}
+
 {% if errores %}<div class="aviso bad"><strong>No se ha guardado:</strong><ul>{% for e in errores %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
 {% for a in n.avisos or [] %}<div class="aviso warn">{{ a }}</div>{% endfor %}
 {% if duplicado and duplicado != nomina_id and not errores %}
 <div class="aviso warn">Ya tienes guardada esta nómina (<a href="/nomina/{{ duplicado }}">ver</a>). Si guardas, marca «Sobrescribir» para reemplazarla.</div>
 {% endif %}
 
-<form method="post" action="/guardar" id="editor" autocomplete="off">
+<form method="post" action="/guardar" id="editor" autocomplete="off" enctype="multipart/form-data">
   <input type="hidden" name="nomina_id" value="{{ nomina_id or '' }}">
   <input type="hidden" name="tmp_token" value="{{ tmp_token }}">
   <input type="hidden" name="origen" value="{{ n.origen or 'manual' }}">
@@ -59,7 +66,7 @@
       </tbody>
     </table>
     </div>
-    <p class="muted small" style="margin:.6rem 0 0">Importes con coma decimal (1180,17). «Informativo» se guarda pero no suma.</p>
+    <p class="muted small" style="margin:.6rem 0 0">Importes con coma decimal (1180,17). Las líneas sin importe se ignoran. «Informativo» se guarda pero no suma.</p>
   </div>
 
   <div class="grid g2">
@@ -77,6 +84,12 @@
         <div><label>Base cotización (C.C.)</label><input class="imp" name="base_cc" inputmode="decimal" value="{{ n.base_cc|num }}"></div>
         <div><label>Coste empresa</label><input class="imp" name="coste_empresa" inputmode="decimal" value="{{ n.coste_empresa|num }}"></div>
       </div>
+      <div style="margin-top:.8rem"><label for="archivo">Original (opcional)</label>
+        <input id="archivo" name="archivo" type="file" accept="image/jpeg,image/png,image/webp,application/pdf">
+        <p class="muted small" style="margin:.3rem 0 0">
+        {% if tmp_token %}Ya hay {{ 'un PDF' if tmp_ext == 'pdf' else 'una foto' }} adjunto pendiente: se guardará con la nómina{% if nomina_id or n.archivo %} y reemplazará al anterior{% endif %}.
+        {% elif n.archivo %}Ya tiene original (<a href="/nomina/{{ nomina_id }}/original" target="_blank" rel="noopener">ver</a>). Si eliges otro, lo reemplaza.
+        {% else %}Foto o PDF de la nómina. Se guarda solo en la Pi.{% endif %}</p></div>
       <div style="margin-top:.8rem"><label for="notas">Notas</label><textarea id="notas" name="notas" rows="2">{{ n.notas or '' }}</textarea></div>
     </div>
     <div class="card">

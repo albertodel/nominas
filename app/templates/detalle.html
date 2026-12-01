@@ -11,9 +11,10 @@
     {% if n.cuadra %}<span class="badge ok">Cuadra</span>{% else %}<span class="badge bad">No cuadra</span>{% endif %}
   </div>
   <div class="acciones">
-    {% if n.archivo %}<a class="btn" href="/nomina/{{ n.id }}/pdf" target="_blank" rel="noopener">Ver PDF original</a>{% endif %}
+    <a class="btn" href="/nueva?copiar={{ n.id }}" title="Nueva nómina con estos mismos importes, mes siguiente">Copiar al mes siguiente</a>
+    {% if n.archivo %}<a class="btn" href="/nomina/{{ n.id }}/original" target="_blank" rel="noopener">Ver {{ 'PDF' if n.archivo.endswith('.pdf') else 'foto' }} original</a>{% endif %}
     <a class="btn" href="/nomina/{{ n.id }}/editar">Editar</a>
-    <form method="post" action="/nomina/{{ n.id }}/borrar" onsubmit="return confirm('¿Borrar esta nómina{{ ' y su PDF' if n.archivo }}?')">
+    <form method="post" action="/nomina/{{ n.id }}/borrar" onsubmit="return confirm('¿Borrar esta nómina{{ ' y su original' if n.archivo }}?')">
       <button class="btn danger">Borrar</button></form>
   </div>
 </div>

@@ -6,3 +6,10 @@ data/
 # Nunca subir nóminas reales al repositorio
 *.pdf
 *.zip
+# ...ni fotos o escaneos de nóminas
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+*.heif

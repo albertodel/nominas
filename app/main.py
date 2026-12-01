@@ -41,6 +41,9 @@ DATA = Path(db.DATA_DIR)
 TMP = DATA / "tmp"
 ARCHIVO = DATA / "archivo"
 MAX_SUBIDA = 15 * 1024 * 1024
+# Originales admitidos (se reconocen por su contenido, no por la extensión)
+MEDIA = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png",
+         "webp": "image/webp"}
 
 MESES = ["", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio",
          "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
@@ -200,6 +203,39 @@ async def panel(request: Request):
 
 
 # --------------------------------------------------------------------------- #
+#  Archivos originales (PDF de A3 o foto de la nómina en papel)
+# --------------------------------------------------------------------------- #
+def tipo_archivo(datos: bytes) -> str | None:
+    if datos.startswith(b"%PDF"):
+        return "pdf"
+    if datos.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if datos.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if datos[:4] == b"RIFF" and datos[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _tmp(token: str) -> Path | None:
+    """Archivo temporal de un token (cualquier extensión admitida)."""
+    if not re.fullmatch(r"[0-9a-f]{24}", token or ""):
+        return None
+    for ext in MEDIA:
+        p = TMP / f"{token}.{ext}"
+        if p.exists():
+            return p
+    return None
+
+
+def _guardar_tmp(datos: bytes, ext: str) -> str:
+    TMP.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(12)
+    (TMP / f"{token}.{ext}").write_bytes(datos)
+    return token
+
+
+# --------------------------------------------------------------------------- #
 #  Editor (subida, alta manual, edición)
 # --------------------------------------------------------------------------- #
 def _vacia() -> dict:
@@ -209,15 +245,36 @@ def _vacia() -> dict:
 
 
 def _editor(request, n, errores=None, nomina_id=None, tmp_token="", duplicado=None,
-            status_code=200):
+            status_code=200, ultimas=None):
+    tmp = _tmp(tmp_token)
     return render(request, "editor.html", status_code=status_code, n=n, errores=errores or [],
-                  nomina_id=nomina_id, tmp_token=tmp_token, duplicado=duplicado,
+                  nomina_id=nomina_id, tmp_token=tmp_token if tmp else "", duplicado=duplicado,
+                  tmp_ext=tmp.suffix[1:] if tmp else None, ultimas=ultimas or [],
                   empresas=[e["nombre"] for e in db.empresas()],
                   checks=comprobaciones(n) if n.get("lineas") else [])
 
 
+def _copia(orig: dict) -> dict:
+    """Nueva nómina a partir de otra: mismos conceptos e importes, mes siguiente."""
+    anio, mes = (orig["anio"] + 1, 1) if orig["mes"] == 12 else (orig["anio"], orig["mes"] + 1)
+    n = {"empresa": orig["empresa"], "anio": anio, "mes": mes, "tipo": orig["tipo"],
+         "dias": orig.get("dias"), "origen": "manual", "notas": "",
+         "lineas": [{k: l[k] for k in ("categoria", "codigo", "concepto", "importe")}
+                    for l in orig["lineas"]],
+         "avisos": [f"Copiada de {MESES[orig['mes']]} {orig['anio']} ({orig['tipo']}). "
+                    "Cambia solo lo que sea distinto este mes y revisa el periodo."]}
+    n.update({c: orig.get(c) for c in db.CAMPOS_IMPORTE})
+    return n
+
+
 async def nueva(request: Request):
-    return _editor(request, _vacia())
+    copiar = request.query_params.get("copiar", "")
+    orig = db.obtener(int(copiar)) if copiar.isdigit() else None
+    if orig:
+        n = _copia(orig)
+        dup = db.buscar_duplicado(n["empresa"], n["anio"], n["mes"], n["tipo"])
+        return _editor(request, n, duplicado=dup)
+    return _editor(request, _vacia(), ultimas=db.ultimas_por_empresa())
 
 
 async def subir(request: Request):
@@ -230,14 +287,12 @@ async def subir(request: Request):
     datos = await f.read()
     if len(datos) > MAX_SUBIDA:
         return render(request, "subir.html", error="El archivo supera 15 MB.", status_code=400)
-    if not datos.startswith(b"%PDF"):
+    if tipo_archivo(datos) != "pdf":
         return render(request, "subir.html", status_code=400,
-                      error="Solo se admiten PDF por ahora. Para la nómina en papel usa "
-                            "«Entrada manual» (el OCR de fotos llegará en la fase 2).")
-    TMP.mkdir(parents=True, exist_ok=True)
-    token = secrets.token_hex(12)
+                      error="Aquí solo se leen PDF de A3. Para la nómina en papel usa "
+                            "«Entrada manual» y adjunta allí la foto.")
+    token = _guardar_tmp(datos, "pdf")
     ruta = TMP / f"{token}.pdf"
-    ruta.write_bytes(datos)
     try:
         n = parse_pdf(str(ruta))
     except ParseError as e:
@@ -277,8 +332,8 @@ def _form_a_nomina(form) -> tuple[dict, list[str]]:
     cats, cods = form.getlist("l_cat"), form.getlist("l_cod")
     conceptos, importes = form.getlist("l_concepto"), form.getlist("l_importe")
     for cat, cod, con, imp in zip(cats, cods, conceptos, importes):
-        if not con.strip() and not imp.strip():
-            continue  # fila vacía
+        if not imp.strip():
+            continue  # sin importe = no aplica este mes (p. ej. filas de la plantilla)
         try:
             v = parse_importe(imp)
         except ValueError as e:
@@ -289,9 +344,7 @@ def _form_a_nomina(form) -> tuple[dict, list[str]]:
         n["lineas"].append({"categoria": cat, "codigo": cod.strip(),
                             "concepto": con.strip() or "(sin concepto)", "importe": v})
     if not n["lineas"]:
-        errores.append("Añade al menos una línea (devengo o deducción).")
-    if any(l["importe"] is None for l in n["lineas"]):
-        errores.append("Hay líneas sin importe.")
+        errores.append("Añade al menos una línea con importe (devengo o deducción).")
     return n, errores
 
 
@@ -300,8 +353,25 @@ async def guardar(request: Request):
     n, errores = _form_a_nomina(form)
     nomina_id = int(form["nomina_id"]) if (form.get("nomina_id") or "").isdigit() else None
     token = form.get("tmp_token") or ""
-    if token and not re.fullmatch(r"[0-9a-f]{24}", token):
+    if not _tmp(token):
         token = ""
+
+    # Original adjuntado en el formulario (foto o PDF). Se guarda ya en tmp para
+    # no perderlo si el formulario vuelve con errores.
+    f = form.get("archivo")
+    if f is not None and getattr(f, "filename", ""):
+        datos = await f.read()
+        ext = tipo_archivo(datos)
+        if not datos:
+            pass
+        elif len(datos) > MAX_SUBIDA:
+            errores.append("El archivo adjunto supera 15 MB.")
+        elif not ext:
+            errores.append("El adjunto debe ser una foto (JPG, PNG, WebP) o un PDF.")
+        else:
+            if token:
+                _tmp(token).unlink(missing_ok=True)
+            token = _guardar_tmp(datos, ext)
 
     if not errores:
         n["cuadra"] = cuadra(n)
@@ -324,12 +394,13 @@ async def guardar(request: Request):
     # Archivo original
     anterior = db.obtener(nomina_id)["archivo"] if nomina_id else None
     n["archivo"] = anterior
-    if token and (TMP / f"{token}.pdf").exists():
+    tmp = _tmp(token)
+    if tmp:
         destino_dir = ARCHIVO / str(n["anio"])
         destino_dir.mkdir(parents=True, exist_ok=True)
         slug = re.sub(r"[^a-z0-9]+", "-", n["empresa"].lower()).strip("-")[:40]
-        nombre = f"{n['anio']}-{n['mes']:02d}_{slug}_{n['tipo'].lower()}_{token[:6]}.pdf"
-        shutil.move(TMP / f"{token}.pdf", destino_dir / nombre)
+        nombre = f"{n['anio']}-{n['mes']:02d}_{slug}_{n['tipo'].lower()}_{token[:6]}{tmp.suffix}"
+        shutil.move(tmp, destino_dir / nombre)
         n["archivo"] = f"{n['anio']}/{nombre}"
         if anterior and anterior != n["archivo"]:
             (ARCHIVO / anterior).unlink(missing_ok=True)
@@ -370,7 +441,7 @@ async def original(request: Request):
     ruta = (ARCHIVO / n["archivo"]).resolve()
     if ARCHIVO.resolve() not in ruta.parents or not ruta.exists():
         return PlainTextResponse("Sin archivo", status_code=404)
-    return FileResponse(ruta, media_type="application/pdf",
+    return FileResponse(ruta, media_type=MEDIA.get(ruta.suffix[1:], "application/octet-stream"),
                         headers={"Content-Disposition": f'inline; filename="{ruta.name}"'})
 
 
@@ -399,7 +470,7 @@ async def exportar_csv(request: Request):
 def _limpiar_tmp():
     if TMP.exists():
         limite = time.time() - 86400
-        for p in TMP.glob("*.pdf"):
+        for p in TMP.glob("*"):
             if p.stat().st_mtime < limite:
                 p.unlink(missing_ok=True)
 
@@ -433,7 +504,8 @@ app = Starlette(
         Route("/nomina/{id:int}", detalle),
         Route("/nomina/{id:int}/editar", editar),
         Route("/nomina/{id:int}/borrar", borrar, methods=["POST"]),
-        Route("/nomina/{id:int}/pdf", original),
+        Route("/nomina/{id:int}/original", original),
+        Route("/nomina/{id:int}/pdf", original),  # enlace antiguo
         Route("/export.csv", exportar_csv),
         Mount("/static", StaticFiles(directory=str(BASE / "static")), name="static"),
     ],

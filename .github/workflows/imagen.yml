@@ -26,6 +26,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Test del parser A3
         run: python -m tests.test_parser
+      - name: Test de la app (entrada manual, foto, copiar mes)
+        run: pip install httpx && DATA_DIR=$(mktemp -d) python -m tests.test_app
       - name: La app arranca
         run: DATA_DIR=$(mktemp -d) python -c "import app.main"
 

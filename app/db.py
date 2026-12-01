@@ -161,6 +161,23 @@ def borrar(nomina_id: int) -> str | None:
         return row["archivo"] if row else None
 
 
+def ultimas_por_empresa() -> list[dict]:
+    """La nómina más reciente de cada empresa (para «Copiar mes anterior»).
+    Prefiere las mensuales; si una empresa solo tiene de otro tipo, usa esa."""
+    with conexion() as con:
+        filas = con.execute(
+            """SELECT n.id, n.anio, n.mes, n.tipo, e.nombre AS empresa
+               FROM nominas n JOIN empresas e ON e.id = n.empresa_id
+               ORDER BY e.nombre, (n.tipo = 'Mensual') DESC, n.anio DESC, n.mes DESC, n.id DESC"""
+        ).fetchall()
+    vistas, out = set(), []
+    for f in filas:
+        if f["empresa"] not in vistas:
+            vistas.add(f["empresa"])
+            out.append(dict(f))
+    return out
+
+
 def anios() -> list[int]:
     with conexion() as con:
         return [r[0] for r in con.execute("SELECT DISTINCT anio FROM nominas ORDER BY anio DESC")]
